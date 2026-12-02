@@ -11,19 +11,19 @@ $$
 with one term per error channel:
 
 $$
-I_\theta = \frac{a_\theta^{2}\,(N-1)\,\sigma_\theta^{2}}{2}
+I_\theta = \frac{a_\theta^{2}(N-1)\sigma_\theta^{2}}{2}
 $$
 
 $$
-I_S = \frac{a_S^{2}\,(N-1)\,\sigma_S^{2}}{2}
+I_S = \frac{a_S^{2}(N-1)\sigma_S^{2}}{2}
 $$
 
 $$
-I_L = \frac{1}{2}\left[\, a_L \sqrt{\ln\!\left(1+\frac{N-2}{c_L}\right)}\;\mu_L \;+\; b_L \sqrt{N-2}\;\mu_L^{2} \right]^{2}
+I_L = \frac{1}{2}\left[ a_L \sqrt{\ln\left(1+\frac{N-2}{c_L}\right)}\mu_L + b_L \sqrt{N-2}\mu_L^{2} \right]^{2}
 $$
 
 $$
-I_\sigma = \frac{a_\sigma^{2}\,(N-1)^{2}\,\sigma_{\mathrm{eff}}^{2}}{2\,(N+1)}
+I_\sigma = \frac{a_\sigma^{2}(N-1)^{2}\sigma_{\mathrm{eff}}^{2}}{2(N+1)}
 $$
 
 ### Inputs
@@ -42,19 +42,19 @@ $$
 |---|---|---|
 | $a_\theta$ | $0.9931$ | $1$ |
 | $a_S$ | $1.4293$ | $\sqrt{2}$ |
-| $a_L$ | $0.1245\ \mathrm{dB}^{-1}$ | – (empirical) |
+| $a_L$ | $0.1245~\mathrm{dB}^{-1}$ | – (empirical) |
 | $c_L$ | $10.51$ | – (empirical) |
-| $b_L$ | $0.00596\ \mathrm{dB}^{-2}$ | – (empirical) |
-| $a_\sigma$ | $0.1140\ \mathrm{dB}^{-1}$ | $\ln 10 / 20 \approx 0.1151$ |
+| $b_L$ | $0.00596~\mathrm{dB}^{-2}$ | – (empirical) |
+| $a_\sigma$ | $0.1140~\mathrm{dB}^{-1}$ | $\ln 10 / 20 \approx 0.1151$ |
 
 The mean-loss law ($a_L$, $c_L$, $b_L$) is an empirical interpolation without a derivation. The phase, splitting-ratio and loss-spread terms follow first-order theory to 1–3 %.
 
 ## Normalized output-field error
 
 $$
-E_{\mathrm{rms}} = \sqrt{2}\,\sqrt{1 - e^{-I_{\mathrm{ph}}}}
+E_{\mathrm{rms}} = \sqrt{2}\sqrt{1 - e^{-I_{\mathrm{ph}}}}
 \qquad\Longleftrightarrow\qquad
-I_{\mathrm{ph}} = -\ln\!\left(1 - \tfrac{1}{2}E_{\mathrm{rms}}^{2}\right)
+I_{\mathrm{ph}} = -\ln\left(1 - \tfrac{1}{2}E_{\mathrm{rms}}^{2}\right)
 $$
 
 $E_{\mathrm{rms}}$ is the root-mean-square distance between the normalized output of the real mesh and the ideal output, averaged over input fields, chips and Haar-random targets. It saturates at $\sqrt{2}$.
@@ -64,7 +64,7 @@ $E_{\mathrm{rms}}$ is the root-mean-square distance between the normalized outpu
 $$
 F_{\mathrm{matrix}} \simeq \frac{1}{N^{2}} + \left(1 - \frac{1}{N^{2}}\right) e^{-2 I_{\mathrm{ph}}},
 \qquad
-F_{\mathrm{matrix}} = \frac{\left|\mathrm{Tr}(U^{\dagger}V)\right|^{2}}{N\,\mathrm{Tr}(V^{\dagger}V)}
+F_{\mathrm{matrix}} = \frac{\left|\mathrm{Tr}(U^{\dagger}V)\right|^{2}}{N\mathrm{Tr}(V^{\dagger}V)}
 $$
 
 For unitary errors (phase and splitting) and isotropic inputs, $\langle F_{\mathrm{matrix}}\rangle \ge e^{-2I_{\mathrm{ph}}}$ holds exactly. The floor-aware formula is an interpolation. It is accurate at moderate errors, and it degrades at large errors when $I_{\mathrm{ph}}$ comes from the fitted formula instead of from simulation.
@@ -72,11 +72,11 @@ For unitary errors (phase and splitting) and isotropic inputs, $\langle F_{\math
 ## Validity
 
 $$
-2 \le N \le 256,\quad 0 \le \sigma_\theta \le 0.25\ \mathrm{rad},\quad 0 \le \sigma_S \le 0.1,\quad 0 \le \mu_L \le 1\ \mathrm{dB},
+2 \le N \le 256,\quad 0 \le \sigma_\theta \le 0.25~\mathrm{rad},\quad 0 \le \sigma_S \le 0.1,\quad 0 \le \mu_L \le 1~\mathrm{dB},
 $$
 
 $$
-0 \le \sigma_{\mathrm{eff}} \le \min\!\left(0.95\,\frac{\mu_L}{\sqrt{3}},\ 0.263\ \mathrm{dB}\right),\qquad E_{\mathrm{rms}} < 1.2 .
+0 \le \sigma_{\mathrm{eff}} \le \min\left(0.95\frac{\mu_L}{\sqrt{3}},~0.263~\mathrm{dB}\right),\qquad E_{\mathrm{rms}} < 1.2 .
 $$
 
 Independent errors, uncorrected Clements meshes and Haar-random targets only. All results come from simulation and have not been compared with measurements of fabricated devices.
@@ -153,7 +153,7 @@ Run 3c before 3d (3d needs its result).
 
 ### `3d_loss_spread_fit.py`
 
-Fit for the loss-spread channel (sweep 4). It reuses the mean-loss fit and only fits the extra part caused by the spread, $s_\sigma(N)=a_\sigma\,(N-1)/\sqrt{N+1}$. It also runs a few robustness checks (drop one curve and refit, etc.).
+Fit for the loss-spread channel (sweep 4). It reuses the mean-loss fit and only fits the extra part caused by the spread, $s_\sigma(N)=a_\sigma(N-1)/\sqrt{N+1}$. It also runs a few robustness checks (drop one curve and refit, etc.).
 
 Six parameters are fitted in total: $a_\theta$, $a_S$, $a_L$, $c_L$, $b_L$ and $a_\sigma$.
 
