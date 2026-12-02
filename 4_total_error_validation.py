@@ -111,8 +111,8 @@ OUT.mkdir(exist_ok=True)
 def read_fit_parameters(folders):
     """The fitted parameters of the four channels, from fit_results_<channel>.json.
 
-    Returns {channel: {parameter name: value}} in file order:  sigma_rad (s0, p),  sigma_S (s0, p),
-    mu_L (a_L, c_L, b_L),  sigma_L (s_sigma0, p_sigma)."""
+    Returns {channel: {parameter name: value}} in file order:  sigma_rad (a_phi),  sigma_S (a_S),
+    mu_L (a_L, c_L, b_L),  sigma_L (a_sigma)."""
     parameters = {}
     for channel in CHANNELS:
         with open(shared.need(folders[channel] / f"fit_results_{channel}.json")) as f:

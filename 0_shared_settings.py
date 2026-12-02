@@ -44,7 +44,7 @@ def I_of_E2(E2):
     return np.where(E2 < 2.0, -np.log(np.clip(1.0 - E2 / 2.0, 1e-300, None)), np.nan)
 
 
-# --- scaling laws of the fitted surrogate (size laws v2) --------------------------------------------------------------
+# --- scaling laws of the fitted surrogate (size laws v3) --------------------------------------------------------------
 # E = sqrt2 * sqrt(1 - exp(-I)),  I = u_phi^2 + u_S^2 + u_L^2 + u_sigma^2   (every u is linear/quadratic in its own error level x)
 SIZE_LAW = "v3: sqrt(N-1) | sqrt(ln(1+(N-2)/c)), sqrt(N-2) | (N-1)/sqrt(N+1)"     # tag stored in every fit_results_*.json; the validation scripts refuse other tags
 

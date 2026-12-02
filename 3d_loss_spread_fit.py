@@ -8,9 +8,9 @@ L ~ TruncNorm(mu_L, sigma_L^2; 0, 2 mu_L).  Model (same overlap-compatible form 
     I_ph    = u_mu^2 + u_sigma^2                       (mean-loss term + spread term)
     E       = sqrt(2) * sqrt(1 - exp(-I_ph))
     u_mu    = (s_L(N) mu_L + gamma_L(N) mu_L^2) / sqrt(2)       FIXED: parameters of the mean-loss fit (3c_mean_loss_fit.py)
-    u_sigma = s_sigma(N) * sigma_eff / sqrt(2),                  s_sigma(N) = s_sigma0 * (N / 25)^p_sigma
+    u_sigma = s_sigma(N) * sigma_eff / sqrt(2),                  s_sigma(N) = a_sigma * (N - 1) / sqrt(N + 1)
 
-Only s_sigma0 and p_sigma are fitted.  sigma_eff is read directly from the column sigma_eff_dB of the CSV files of
+Only a_sigma is fitted (first-order theory: a_sigma = ln(10)/20 per dB).  sigma_eff is read directly from the column sigma_eff_dB of the CSV files of
 2d_loss_spread_sweep.py (the sweep itself converts it to the nominal Gaussian width), so the fit needs no conversion.
 
 What is fitted
