@@ -3,7 +3,7 @@ SCALABLE FIT OF THE SPLITTING-RATIO CHANNEL sigma_S
 ===================================================
 
 Reads results_splitting_ratio_error/sensitivity_sigma_S_{small,large}_curves.csv (written by 2b_splitting_ratio_error_sweep.py),
-fits  E = sqrt(2) sqrt(1 - exp(-u^2)),  u = s_S(N) sigma_S / sqrt(2),  s_S(N) = s_S0 (N/100)^p_S
+fits  E = sqrt(2) sqrt(1 - exp(-u^2)),  u = s_S(N) sigma_S / sqrt(2),  s_S(N) = a_S sqrt(N-1)
 to the SMALL range (pooled mean over all input types, all N, equal weight per point) and shows the same
 parameters, without refitting, on the LARGE range.
 

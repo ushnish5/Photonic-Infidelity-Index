@@ -9,11 +9,11 @@ formula that is scalable in the network size N?  We fit
 
 where x is the swept error (sigma_rad, sigma_S or mu_L) and u is small for small errors and grows with x:
 
-    phase, splitting :  u = s(N) * x / sqrt(2),                          s(N) = s0 * (N / N0)^p
+    phase, splitting :  u = s(N) * x / sqrt(2),                          s(N) = a * sqrt(N - 1)
     mean loss        :  u = (s_L(N) * mu_L + gamma(N) * mu_L^2) / sqrt(2),
-                         s_L(N) = s_L0 * (N / N0)^p_L,   gamma(N) = gamma0 * (N / N0)^q_L
+                         s_L(N) = a * sqrt(ln(1 + (N - 2) / c)),   gamma(N) = b * sqrt(N - 2)    (empirical)
 
-(N0 = 100).  E_rms = sqrt(mean of E^2 over unitaries, chips and input types) is the column "E_rms" of the
+(first-order theory: a = 1 for phase, a = sqrt(2) for splitting).  E_rms = sqrt(mean of E^2 over unitaries, chips and input types) is the column "E_rms" of the
 sweep CSV files.  The fit is done IN E SPACE, unweighted, to the SMALL range of all N together; the SAME
 parameters are then evaluated on the LARGE range without refitting.
 
@@ -43,7 +43,8 @@ import pandas as pd  # noqa: E402
 from scipy.optimize import least_squares  # noqa: E402
 
 shared = importlib.import_module("0_shared_settings")  # noqa: E402
-N0, SQRT2, E_CUT = shared.N0, shared.SQRT2, shared.E_CUT
+SQRT2, E_CUT = shared.SQRT2, shared.E_CUT
+E_of_I, u_sqrt, u_loss = shared.E_of_I, shared.u_sqrt, shared.u_loss
 
 # Settings of the fit (the same for all channels).
 FITTED_COLUMN = "E_rms"       # the curve that is fitted
@@ -51,7 +52,7 @@ N_BOOTSTRAP = 200             # bootstrap resamples over the unitaries (paramete
 BOOTSTRAP_SEED = 2026
 INPUTS_PER_TYPE = 10          # only used in the figure description
 FIGURE_SIZE = (17, 11.5)
-MARKERS = ["o", "^", "s", "D", "v", "<", ">", "P", "X", "*", "h"]    # one marker per network size
+MARKERS = shared.MARKERS                                                # one marker per network size
 
 
 def save_pdf(fig, folder, stem):
@@ -65,26 +66,11 @@ def save_pdf(fig, folder, stem):
 # "lin"  = one error channel with a linear argument (phase, splitting)
 # "loss" = mean loss, linear + quadratic argument
 
-def E_of_u(u):
-    """The saturating shape: E grows like sqrt(2) * u for small u and tends to sqrt(2)."""
-    return SQRT2 * np.sqrt(1.0 - np.exp(-u ** 2))
-
-
-def u_linear(x, N, s0, p):
-    """u for the phase and splitting channels."""
-    return s0 * (N / N0) ** p * x / SQRT2
-
-
-def u_loss(x, N, s0, p, g0, q):
-    """u for the mean-loss channel."""
-    return (s0 * (N / N0) ** p * x + g0 * (N / N0) ** q * x ** 2) / SQRT2
-
-
 def predict(kind, x, N, params):
     """Model value E_rms(x, N) for the parameter list `params`."""
     if kind == "loss":
-        return E_of_u(u_loss(x, N, *params))
-    return E_of_u(u_linear(x, N, *params))
+        return E_of_I(u_loss(x, N, *params) ** 2)
+    return E_of_I(u_sqrt(x, N, *params) ** 2)
 
 
 # ======================================================================================
@@ -92,9 +78,19 @@ def predict(kind, x, N, params):
 # ======================================================================================
 # (typical start values, lower bounds, upper bounds) of the parameters
 START_AND_BOUNDS = {
-    "lin": ([10.0, 0.5], [0.0, -2.0], [100.0, 2.0]),                                       # s0, p
-    "loss": ([0.19, 0.3, 0.08, 0.6], [0.0, -2.0, 0.0, -2.0], [10.0, 2.0, 10.0, 3.0]),      # s_L0, p_L, gamma0, q_L
+    "lin": ([1.0], [0.0], [100.0]),                                                         # a  (u = a sqrt(N - 1) x / sqrt(2))
+    "loss": ([0.12, 10.0, 0.006], [0.0, 0.01, 0.0], [10.0, 1000.0, 10.0]),                  # a, c, b  (s = a sqrt(ln(1 + n/c)), gamma = b sqrt(n), n = N - 2; both vanish at N = 2)
 }
+
+
+def best_least_squares(residuals, starts, lower, upper, **kwargs):
+    """Least-squares fit from every start in `starts`; returns the parameter vector with the smallest cost."""
+    best = None
+    for start in starts:
+        result = least_squares(residuals, start, bounds=(lower, upper), xtol=1e-14, ftol=1e-14, gtol=1e-14, **kwargs)
+        if best is None or result.cost < best.cost:
+            best = result
+    return best.x
 
 
 def fit_params(kind, x, N, y, start=None):
@@ -103,33 +99,21 @@ def fit_params(kind, x, N, y, start=None):
     Without `start` three starts (0.5, 1, 2 times the typical values) are tried and the best is kept;
     with `start` (used by the bootstrap) only that start is used."""
     typical, lower, upper = START_AND_BOUNDS["loss" if kind == "loss" else "lin"]
-    if start is not None:
-        starts = [np.array(start, float)]
-    else:
-        starts = [np.array(typical) * factor for factor in (0.5, 1.0, 2.0)]
-
-    def residuals(params):
-        """Residuals (model minus data) for the parameter vector `params`."""
-        return predict(kind, x, N, params) - y
-
-    best = None
-    for s in starts:
-        result = least_squares(residuals, s, bounds=(lower, upper),
-                               xtol=1e-14, ftol=1e-14, gtol=1e-14, max_nfev=5000)
-        if best is None or result.cost < best.cost:
-            best = result
-    return best.x
+    starts = [np.array(start, float)] if start is not None else [np.array(typical) * factor for factor in (0.5, 1.0, 2.0)]
+    return best_least_squares(lambda params: predict(kind, x, N, params) - y, starts, lower, upper, max_nfev=5000)
 
 
 # ======================================================================================
 # 3. QUALITY METRICS
 # ======================================================================================
 
-def metrics(y, f, cut=None):
+def metrics(y, f, cut=None, pearson=False):
     """How well do the fitted values f describe the data y?  Optionally only for the points with y <= cut.
 
     RMSE, NRMSE (RMSE / range of y), MAE, R2, MaxAbsDev, MARE (mean relative error, only points with y > 1e-3)
-    and MeanBias.  With fewer than 3 points only the point count n is returned."""
+    and MeanBias.  With fewer than 3 points only the point count n is returned.
+    pearson=True (used by the validation script 4) adds the Pearson correlation r; the keys are then written
+    in the order n, RMSE, NRMSE, MAE, R2, Pearson, MARE, MaxAbsDev, MeanBias."""
     y, f = np.asarray(y, float), np.asarray(f, float)
     if cut is not None:
         keep = y <= cut
@@ -139,13 +123,18 @@ def metrics(y, f, cut=None):
     r = y - f                                   # residuals
     big = y > 1e-3                              # points where a relative error makes sense
     rmse = np.sqrt(np.mean(r ** 2))
-    return dict(n=int(y.size), RMSE=float(rmse),
-                NRMSE=float(rmse / max(y.max() - y.min(), 1e-12)),
-                MAE=float(np.mean(np.abs(r))),
-                R2=float(1 - np.sum(r ** 2) / max(np.sum((y - y.mean()) ** 2), 1e-300)),
-                MaxAbsDev=float(np.max(np.abs(r))),
-                MARE=float(np.mean(np.abs(r[big]) / y[big])) if big.any() else float("nan"),
-                MeanBias=float(np.mean(r)))
+    out = dict(n=int(y.size), RMSE=float(rmse),
+               NRMSE=float(rmse / max(y.max() - y.min(), 1e-12)),
+               MAE=float(np.mean(np.abs(r))),
+               R2=float(1 - np.sum(r ** 2) / max(np.sum((y - y.mean()) ** 2), 1e-300)))
+    mare = float(np.mean(np.abs(r[big]) / y[big])) if big.any() else float("nan")
+    max_dev = float(np.max(np.abs(r)))
+    if pearson:
+        out.update(Pearson=float(np.corrcoef(y, f)[0, 1]), MARE=mare, MaxAbsDev=max_dev)
+    else:
+        out.update(MaxAbsDev=max_dev, MARE=mare)
+    out["MeanBias"] = float(np.mean(r))
+    return out
 
 
 # ======================================================================================
@@ -169,33 +158,30 @@ CHANNEL_INFO = {
         stem=lambda rk: f"sensitivity_sigma_rad_{rk}",
         x_label=r"Phase-shifter error, $\sigma_{\mathrm{rad}}$ (rad)", unit="rad",
         title="Scalable fit of the output-error sensitivity of a Clements unitary mesh vs. phase-shifter error",
-        equation=r"$E_{\phi}(\sigma_{\mathrm{rad}},N)=\sqrt{2}\,\sqrt{1-e^{-u_{\phi}^{2}}}$,   $u_{\phi}=\dfrac{s_{\phi}(N)\,\sigma_{\mathrm{rad}}}{\sqrt{2}}$,   $s_{\phi}(N)=s_{\phi,0}\,(N/N_{0})^{p_{\phi}}$,   $N_{0}=100$",
-        parameter_lines=[r"$s_{\phi,0}$ = initial slope $dE/d\sigma_{\mathrm{rad}}$ at the reference size $N_{0}=100$ (rad$^{-1}$)",
-                         r"$p_{\phi}$ = network-size scaling exponent of the sensitivity ($p_{\phi}\approx0.5$: $\sqrt{N}$ growth)"],
-        parameter_names=[("s_{\\phi,0}", r"\mathrm{rad}^{-1}"), ("p_{\\phi}", "")],
-        legend_label=lambda n, t: r"$N=%d,\ s_{\phi}=%.3f\ \mathrm{rad}^{-1}$" % (n, t[0] * (n / N0) ** t[1]), legend_columns=4,
+        equation=r"$E_{\phi}(\sigma_{\mathrm{rad}},N)=\sqrt{2}\,\sqrt{1-e^{-u_{\phi}^{2}}}$,   $u_{\phi}=\dfrac{s_{\phi}(N)\,\sigma_{\mathrm{rad}}}{\sqrt{2}}$,   $s_{\phi}(N)=a_{\phi}\sqrt{N-1}$",
+        parameter_lines=[r"$a_{\phi}$ = sensitivity, $s_{\phi}(N)=a_{\phi}\sqrt{N-1}$ (rad$^{-1}$);  first-order theory: $a_{\phi}=1$"],
+        parameter_names=[("a_{\\phi}", r"\mathrm{rad}^{-1}")],
+        legend_label=lambda n, t: r"$N=%d,\ s_{\phi}=%.3f\ \mathrm{rad}^{-1}$" % (n, t[0] * (n - 1) ** 0.5), legend_columns=4,
         model_line=r"Hardware model: i.i.d. Gaussian phase errors $\delta\theta,\delta\phi\sim\mathcal{N}(0,\sigma_{\mathrm{rad}}^{2})$ on every MZI; all other channels ideal"),
     "sigma_S": dict(
         kind="lin", x_column="sigma_S", folder="results_splitting_ratio_error", file_tag="split",
         stem=lambda rk: f"sensitivity_sigma_S_{rk}",
         x_label=r"Splitting-ratio error, $\sigma_{S}$", unit="",
         title="Scalable fit of the output-error sensitivity of a Clements unitary mesh vs. splitting-ratio error",
-        equation=r"$E_{S}(\sigma_{S},N)=\sqrt{2}\,\sqrt{1-e^{-u_{S}^{2}}}$,   $u_{S}=\dfrac{s_{S}(N)\,\sigma_{S}}{\sqrt{2}}$,   $s_{S}(N)=s_{S,0}\,(N/N_{0})^{p_{S}}$,   $N_{0}=100$",
-        parameter_lines=[r"$s_{S,0}$ = initial slope $dE/d\sigma_{S}$ at the reference size $N_{0}=100$ (dimensionless)",
-                         r"$p_{S}$ = network-size scaling exponent of the sensitivity ($p_{S}\approx0.5$: $\sqrt{N}$ growth)"],
-        parameter_names=[("s_{S,0}", ""), ("p_{S}", "")],
-        legend_label=lambda n, t: r"$N=%d,\ s_{S}=%.3f$" % (n, t[0] * (n / N0) ** t[1]), legend_columns=4,
+        equation=r"$E_{S}(\sigma_{S},N)=\sqrt{2}\,\sqrt{1-e^{-u_{S}^{2}}}$,   $u_{S}=\dfrac{s_{S}(N)\,\sigma_{S}}{\sqrt{2}}$,   $s_{S}(N)=a_{S}\sqrt{N-1}$",
+        parameter_lines=[r"$a_{S}$ = sensitivity, $s_{S}(N)=dE/d\sigma_{S}=a_{S}\sqrt{N-1}$ (dimensionless);  first-order theory: $a_{S}=\sqrt{2}$"],
+        parameter_names=[("a_{S}", "")],
+        legend_label=lambda n, t: r"$N=%d,\ s_{S}=%.3f$" % (n, t[0] * (n - 1) ** 0.5), legend_columns=4,
         model_line=r"Hardware model: coupler splitting ratio $\eta\sim\mathrm{TruncNorm}(1/2,\sigma_{S}^{2};0,1)$ for both couplers of every MZI; all other channels ideal"),
     "mu_L": dict(
         kind="loss", x_column="mu_L", folder="results_mean_loss", file_tag="loss",
         stem=lambda rk: f"sensitivity_mu_L_{rk}_sigmaL0dB",
         x_label=r"Mean per-arm insertion loss, $\mu_{L}$ (dB)", unit="dB",
         title=r"Scalable fit of the output-error sensitivity of a Clements unitary mesh vs. mean insertion loss ($\sigma_{L}=0$)",
-        equation=r"$E_{L}(\mu_{L},N)=\sqrt{2}\,\sqrt{1-e^{-u_{L}^{2}}}$,   $u_{L}=\dfrac{s_{L}(N)\,\mu_{L}+\gamma_{L}(N)\,\mu_{L}^{2}}{\sqrt{2}}$,   $s_{L}(N)=s_{L,0}\,(N/N_{0})^{p_{L}}$,   $\gamma_{L}(N)=\gamma_{0}\,(N/N_{0})^{q_{L}}$,   $N_{0}=100$",
-        parameter_lines=[r"$s_{L,0}$ = initial linear sensitivity to loss at $N_{0}=100$ (dB$^{-1}$)   |   $p_{L}$ = network-size exponent of $s_{L}$",
-                         r"$\gamma_{0}$ = quadratic (initial-convexity) coefficient at $N_{0}=100$ (dB$^{-2}$)   |   $q_{L}$ = network-size exponent of $\gamma_{L}$"],
-        parameter_names=[("s_{L,0}", r"\mathrm{dB}^{-1}"), ("p_{L}", ""), ("\\gamma_{0}", r"\mathrm{dB}^{-2}"), ("q_{L}", "")],
-        legend_label=lambda n, t: r"$N=%d,\ s_{L}=%.3f\ \mathrm{dB}^{-1},\ \gamma_{L}=%.3f\ \mathrm{dB}^{-2}$" % (n, t[0] * (n / N0) ** t[1], t[2] * (n / N0) ** t[3]), legend_columns=3,
+        equation=r"$E_{L}(\mu_{L},N)=\sqrt{2}\,\sqrt{1-e^{-u_{L}^{2}}}$,   $u_{L}=\dfrac{s_{L}(N)\,\mu_{L}+\gamma_{L}(N)\,\mu_{L}^{2}}{\sqrt{2}}$,   $s_{L}(N)=a_{L}\sqrt{\ln\!\left(1+\dfrac{N-2}{c_{L}}\right)}$,   $\gamma_{L}(N)=b_{L}\sqrt{N-2}$",
+        parameter_lines=[r"$a_{L},\,c_{L}$ = linear sensitivity to loss, $s_{L}(N)=a_{L}\sqrt{\ln(1+(N-2)/c_{L})}$ (dB$^{-1}$; $c_{L}$ in units of $N-2$)   |   $b_{L}$ = quadratic (convexity) coefficient, $\gamma_{L}=b_{L}\sqrt{N-2}$ (dB$^{-2}$)   |   empirical law"],
+        parameter_names=[("a_{L}", r"\mathrm{dB}^{-1}"), ("c_{L}", ""), ("b_{L}", r"\mathrm{dB}^{-2}")],
+        legend_label=lambda n, t: r"$N=%d,\ s_{L}=%.3f\ \mathrm{dB}^{-1},\ \gamma_{L}=%.3f\ \mathrm{dB}^{-2}$" % (n, t[0] * np.sqrt(np.log1p((n - 2) / t[1])), t[2] * np.sqrt(n - 2)), legend_columns=3,
         model_line=r"Hardware model: per-arm loss $L\sim\mathrm{TruncNorm}(\mu_{L},\sigma_{L}^{2};0,2\mu_{L})$ dB with $\sigma_{L}=0$ (deterministic loss); all other channels ideal"),
 }
 
@@ -203,6 +189,18 @@ CHANNEL_INFO = {
 # ======================================================================================
 # 5. READING THE SWEEP FILES
 # ======================================================================================
+
+def chips_and_types(csv_path):
+    """(chips per unitary, input types) from the npz file next to a curves CSV, or None if that file or its per-chip arrays are missing."""
+    npz_path = csv_path.with_name(csv_path.name.replace("_curves.csv", ".npz"))
+    if npz_path.exists():
+        npz = np.load(npz_path)
+        chip_arrays = [name for name in npz.files if name.startswith("E_chip_curve")]
+        if chip_arrays:
+            shape = npz[chip_arrays[0]].shape            # (M, P, chips, T)
+            return int(shape[2]), int(shape[3])
+    return None
+
 
 def read_range(info, base, range_key, suffix):
     """Read the curves CSV of one range ("small" or "large") of a channel.
@@ -220,13 +218,9 @@ def read_range(info, base, range_key, suffix):
     unitary_columns = [c for c in table.columns if c.startswith("E2_mean_unitary_")]
     setup = dict(M=len(unitary_columns), T=sum(1 for c in table.columns if c.startswith("E_rms_")))
     # the npz file next to the CSV knows the number of chips and input types exactly
-    npz_path = path.with_name(path.name.replace("_curves.csv", ".npz"))
-    if npz_path.exists():
-        npz = np.load(npz_path)
-        chip_arrays = [name for name in npz.files if name.startswith("E_chip_curve")]
-        if chip_arrays:
-            shape = npz[chip_arrays[0]].shape            # (M, P, chips, T)
-            setup["chips"], setup["T"] = int(shape[2]), int(shape[3])
+    found = chips_and_types(path)
+    if found:
+        setup["chips"], setup["T"] = found
     return dict(table=table, unitary_columns=unitary_columns, setup=setup, path=path,
                 x=table[info["x_column"]].values.astype(float), N=table["N"].values.astype(float),
                 y=table[FITTED_COLUMN].values.astype(float))
@@ -288,8 +282,7 @@ def jensen_report(outdir, channel, frames):
 
 def set_plot_style():
     """Serif fonts and inward ticks for all figures."""
-    plt.rcParams.update({"font.family": "serif", "font.serif": ["Times New Roman", "DejaVu Serif"], "mathtext.fontset": "stix",
-                         "xtick.direction": "in", "ytick.direction": "in", "xtick.top": True, "ytick.right": True})
+    plt.rcParams.update({**shared.STYLE_BASE, "font.serif": ["Times New Roman", "DejaVu Serif"]})
 
 
 def setup_text(small):
@@ -375,7 +368,7 @@ def make_fit_figure(info, params, sd, small, large, quality, range_key):
     fig.text(0.5, 0.985, info["title"], ha="center", va="top", fontsize=17, fontweight="bold", family="serif")
     fig.text(0.5, 0.953, range_text, ha="center", va="top", fontsize=14, fontweight="bold", family="serif")
 
-    lines = [("Model (overlap-compatible, scalable in $N/N_{0}$):  " + info["equation"], 13)]
+    lines = [("Model (overlap-compatible, closed-form size laws):  " + info["equation"], 13)]
     lines += [(p, 12) for p in info["parameter_lines"]]
     lines.append(("Best-fit values (small range, all $N$, equal weight per point; $\\pm$ = bootstrap s.d. over unitaries):   " + best_fit_text(info, params, sd), 12.5))
     lines.append((quality_text(range_key, quality[range_key]), 11.5))
@@ -448,7 +441,7 @@ def run_fit(channel, base, suffix=""):
                   params_ci95={n: [float(a), float(b)] for n, a, b in zip(names, ci_low, ci_high)},
                   fit_range=[0.0, float(small["x"].max())], evaluated_unrefitted_on=[0.0, float(large["x"].max())],
                   fitted_column=FITTED_COLUMN, fit_space="E (unweighted; I_ph is computed from the fitted E afterwards)",
-                  median_se_E_rms=float(np.median(small["table"]["se_E_rms"])), N0=N0, plateau_cut=E_CUT, n_bootstrap=N_BOOTSTRAP,
+                  median_se_E_rms=float(np.median(small["table"]["se_E_rms"])), size_law=shared.SIZE_LAW, plateau_cut=E_CUT, n_bootstrap=N_BOOTSTRAP,
                   n_unitaries=small["setup"]["M"], n_points_fit=int(small["x"].size), metrics=quality,
                   data_files=[small["path"].name, large["path"].name], jensen_gap=jensen)
     json_path = outdir / f"fit_results_{channel}.json"

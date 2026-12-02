@@ -249,6 +249,9 @@ REACH_FRAC = 0.95            # we never ask for more than 95 % of the largest po
 SIGMA_EFF_CAP_DB = 0.263     # absolute ceiling on the realised spread [dB] (about 3 % amplitude spread)
 EFF_MAX_FRAC = 0.99          # above 99 % of the largest spread the inversion becomes ill-conditioned
 _NOMINAL_MAX_RATIO = 50.0    # root search bracket: sigma_L in [0, 50*mu]
+# reference values of sigma_eff_top(mu_L) in dB, rounded to 4 decimals (used by the self-tests 2_common_sweep_engine V5 and 6_unit_checks 1)
+SIGMA_EFF_TOP_TABLE = {0.020: 0.0110, 0.05: 0.0274, 0.10: 0.0548, 0.15: 0.0823, 0.20: 0.1097, 0.25: 0.1371, 0.35: 0.1920, 0.40: 0.2194,
+                       0.50: 0.263, 0.51: 0.263, 0.75: 0.263, 1.00: 0.263}
 
 
 def sigma_eff_trunc(mu: float, sigma: float) -> float:
@@ -303,13 +306,8 @@ def _nominal_width(mu: float, sigma_eff: float) -> float:
 
 def sigma_nominal_from_eff(mu, sigma_eff):
     """Nominal Gaussian width sigma_L that gives a realised loss spread sigma_eff (numbers or arrays)."""
-    if np.ndim(mu) == 0 and np.ndim(sigma_eff) == 0:
-        return _nominal_width(float(mu), float(sigma_eff))
-    mu_arr, eff_arr = np.broadcast_arrays(np.asarray(mu, dtype=np.float64), np.asarray(sigma_eff, dtype=np.float64))
-    out = np.empty(mu_arr.shape)
-    for index in np.ndindex(mu_arr.shape):
-        out[index] = _nominal_width(float(mu_arr[index]), float(eff_arr[index]))
-    return out
+    out = np.vectorize(lambda m, e: _nominal_width(float(m), float(e)), otypes=[np.float64])(mu, sigma_eff)
+    return float(out) if out.ndim == 0 else out
 
 
 # --- drawing the errors of many chips ----------------------------------------------------
@@ -472,8 +470,8 @@ def output_metrics(Y: np.ndarray, logscale: np.ndarray, Y_ideal: np.ndarray) -> 
     Ideal_hat = Yi3 / ideal_len
 
     # the error and its variants
-    E_raw = np.linalg.norm(Y_hat - Ideal_hat, axis=2)
     E2_raw = np.sum(np.abs(Y_hat - Ideal_hat) ** 2, axis=2)
+    E_raw = np.sqrt(E2_raw)
     overlap = np.abs(np.sum(Ideal_hat.conj() * Y_hat, axis=2))
     E_inv = np.sqrt(np.maximum(0.0, 2.0 * (1.0 - np.minimum(overlap, 1.0))))
     with np.errstate(divide="ignore"):

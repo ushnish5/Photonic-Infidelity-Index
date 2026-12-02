@@ -33,7 +33,6 @@ The file is organised like a book:
 """
 import importlib
 import csv
-import hashlib
 import json
 import sys
 import time
@@ -338,9 +337,8 @@ def build_matrix(N, cfg, rng):
 
 def curve_signature(cfg, N, base_par, swept, x, seed_key):
     """Short fingerprint of all settings of a curve.  A checkpoint is only reused if the fingerprint matches."""
-    d = dict(seed=cfg["SEED"], N=int(N), M=cfg["N_MATRICES"], chips=cfg["CHIPS_PER_MATRIX"], D=cfg["INPUTS_PER_TYPE"],
-             types=list(cfg["INPUT_TYPES"]), base=base_par, swept=swept, x=[float(v) for v in x], key=list(seed_key))
-    return hashlib.sha1(json.dumps(d, sort_keys=True).encode()).hexdigest()[:16]
+    return shared.fingerprint(dict(seed=cfg["SEED"], N=int(N), M=cfg["N_MATRICES"], chips=cfg["CHIPS_PER_MATRIX"], D=cfg["INPUTS_PER_TYPE"],
+                                   types=list(cfg["INPUT_TYPES"]), base=base_par, swept=swept, x=[float(v) for v in x], key=list(seed_key)))
 
 
 def sweep_curve(cfg, bundles, x, base_par, swept, seed_key, label):
@@ -384,12 +382,6 @@ def slope_through_anchor(x, y, idx):
     return (dy * dx).sum(axis=-1) / (dx * dx).sum()
 
 
-def overlap_deficit(E):
-    """I = -ln(1 - E^2/2).  (Clipped, because noise can push E slightly above sqrt(2).)"""
-    c = np.clip(1.0 - np.asarray(E, dtype=float) ** 2 / 2.0, 1e-12, 1.0)
-    return -np.log(c)
-
-
 def rms_statistics(m1, m2):
     """Statistics per sweep point from the per-unitary averages
          m1 = mean of E,   m2 = mean of E^2          (both arrays of shape (n_unitaries, P)).
@@ -401,8 +393,7 @@ def rms_statistics(m1, m2):
     rho = np.sqrt(m2)                                        # per-unitary RMS error
     with np.errstate(divide="ignore", invalid="ignore"):
         se_rms = np.where(E_rms > 0, m2.std(axis=0, ddof=1) / (2.0 * E_rms * np.sqrt(n_u)), 0.0)
-        I_rms = np.where(E_rms ** 2 < 2.0, -np.log(1.0 - E_rms ** 2 / 2.0), np.nan)
-        I_avg = np.where(E_avg ** 2 < 2.0, -np.log(1.0 - E_avg ** 2 / 2.0), np.nan)
+        I_rms, I_avg = shared.I_of_E2(E_rms ** 2), shared.I_of_E2(E_avg ** 2)
     return dict(E_avg=E_avg, E_rms=E_rms, rho=rho, sd_E_rms=rho.std(axis=0, ddof=1), sd_E_avg=m1.std(axis=0, ddof=1),
                 se_E_rms=se_rms, se_E_avg=m1.std(axis=0, ddof=1) / np.sqrt(n_u),
                 E_sample_sd=np.sqrt(np.maximum(m2.mean(axis=0) - E_avg ** 2, 0.0)), I_rms=I_rms, I_avg=I_avg,
@@ -548,7 +539,7 @@ def _write_summary_csv(path, cfg, fam, results):
                     "sigma_nominal_at_sigma_eff_max_dB", "sigma_eff_requested_max_dB", "sigma_eff_cap_mu_over_sqrt3_dB",
                     "cap_active", "cap_applied"])
         for r in results:
-            I0, I_end = float(overlap_deficit(r["E0"])), float(overlap_deficit(r["E_max"]))
+            I0, I_end = float(shared.I_of_E(r["E0"])), float(shared.I_of_E(r["E_max"]))
             mu = r["fixed"]["mu_L"]
             w.writerow([r["ci"], r["N"]] + [f"{r['fixed'][k]:.10g}" for k in fixed_keys]
                        + [f"{r['E0']:.10g}", f"{r['E_max']:.10g}", f"{r['E_max_sd']:.10g}", cfg.get("END_AVG_POINTS", 1),
@@ -599,15 +590,8 @@ def write_outputs(cfg, fam, results, outdir, raw_payload):
 
 def _style():
     """Matplotlib look: serif fonts, ticks on all four sides."""
-    plt.rcParams.update({
-        "font.family": "serif",
-        "font.serif": ["Times New Roman", "STIXGeneral", "DejaVu Serif"],
-        "mathtext.fontset": "stix",
-        "axes.linewidth": 0.9,
-        "xtick.direction": "in", "ytick.direction": "in",
-        "xtick.top": True, "ytick.right": True,
-        "xtick.minor.visible": True, "ytick.minor.visible": True,
-    })
+    plt.rcParams.update({**shared.STYLE_BASE, "font.serif": ["Times New Roman", "STIXGeneral", "DejaVu Serif"], "axes.linewidth": 0.9,
+                         "xtick.minor.visible": True, "ytick.minor.visible": True})
 
 
 def _viridis_colours(n):
@@ -843,8 +827,7 @@ def run_validation_tests(cfg):
     res["V4: sigma_eff -> nominal sigma_L -> sigma_eff round trip"] = err
 
     # V5: sigma_eff_top = min(0.95 mu/sqrt3, 0.263) agrees with the reference table, and all grids lie inside [0, top]
-    table = {0.020: 0.0110, 0.05: 0.0274, 0.10: 0.0548, 0.15: 0.0823, 0.20: 0.1097, 0.25: 0.1371, 0.35: 0.1920, 0.40: 0.2194,
-             0.50: 0.263, 0.51: 0.263, 0.75: 0.263, 1.00: 0.263}
+    table = mesh.SIGMA_EFF_TOP_TABLE
     e_table = max(abs(mesh.sigma_eff_top(k) - v) for k, v in table.items())
     e_formula = max(abs(mesh.sigma_eff_top(k) - min(0.95 * k / np.sqrt(3.0), 0.263)) for k in table)
     e_array = float(np.max(np.abs(mesh.sigma_eff_top(np.array(list(table))) - np.array([mesh.sigma_eff_top(k) for k in table]))))

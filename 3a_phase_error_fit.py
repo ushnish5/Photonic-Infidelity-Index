@@ -3,7 +3,7 @@ SCALABLE FIT OF THE PHASE-SHIFTER CHANNEL sigma_rad
 ===================================================
 
 Reads results_phase_error/sensitivity_sigma_rad_{small,large}_curves.csv (written by 2a_phase_error_sweep.py),
-fits  E = sqrt(2) sqrt(1 - exp(-u^2)),  u = s_phi(N) sigma_rad / sqrt(2),  s_phi(N) = s_phi0 (N/100)^p_phi
+fits  E = sqrt(2) sqrt(1 - exp(-u^2)),  u = s_phi(N) sigma_rad / sqrt(2),  s_phi(N) = a_phi sqrt(N-1)
 to the SMALL range (pooled mean over all input types, all N, equal weight per point) and shows the same
 parameters, without refitting, on the LARGE range.
 

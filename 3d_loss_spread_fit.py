@@ -8,7 +8,7 @@ L ~ TruncNorm(mu_L, sigma_L^2; 0, 2 mu_L).  Model (same overlap-compatible form 
     I_ph    = u_mu^2 + u_sigma^2                       (mean-loss term + spread term)
     E       = sqrt(2) * sqrt(1 - exp(-I_ph))
     u_mu    = (s_L(N) mu_L + gamma_L(N) mu_L^2) / sqrt(2)       FIXED: parameters of the mean-loss fit (3c_mean_loss_fit.py)
-    u_sigma = s_sigma(N) * sigma_eff / sqrt(2),                  s_sigma(N) = s_sigma0 * (N / 100)^p_sigma
+    u_sigma = s_sigma(N) * sigma_eff / sqrt(2),                  s_sigma(N) = s_sigma0 * (N / 25)^p_sigma
 
 Only s_sigma0 and p_sigma are fitted.  sigma_eff is read directly from the column sigma_eff_dB of the CSV files of
 2d_loss_spread_sweep.py (the sweep itself converts it to the nominal Gaussian width), so the fit needs no conversion.
@@ -47,7 +47,6 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-from scipy.optimize import least_squares  # noqa: E402
 
 shared = importlib.import_module("0_shared_settings")  # noqa: E402
 mesh = importlib.import_module("1_mzi_mesh")  # noqa: E402   (only used to verify the CSV files; NOT used by the model)
@@ -63,38 +62,29 @@ RESULT_FOLDER = HERE / ("results_loss_spread_quick" if QUICK else "results_loss_
 LOSS_FIT_JSON = HERE / ("results_mean_loss_quick" if QUICK else "results_mean_loss") / "fit_results_mu_L.json"
 OUT_JSON = RESULT_FOLDER / "fit_results_sigma_L.json"
 
-N0, SQRT2, E_CUT = shared.N0, shared.SQRT2, shared.E_CUT
+SQRT2, E_CUT = shared.SQRT2, shared.E_CUT
 SIGMA_EFF_RULE = "min(0.95*mu/sqrt(3), 0.263)"
 FITTED_COLUMN = fit_engine.FITTED_COLUMN      # "E_rms"
 N_BOOTSTRAP = fit_engine.N_BOOTSTRAP
 BOOTSTRAP_SEED = fit_engine.BOOTSTRAP_SEED
 INPUTS_PER_TYPE = fit_engine.INPUTS_PER_TYPE
 FIGURE_SIZE = fit_engine.FIGURE_SIZE
-MARKERS = fit_engine.MARKERS
+MARKERS = shared.MARKERS
 PANELS = ("A", "B")                           # A: all N at fixed mu_L,  B: all mu_L at fixed N
 RANGES = ("small", "large")
 
 
-def E_of_I(I):
-    """Error E_rms from the infidelity-like quantity I_ph."""
-    return SQRT2 * np.sqrt(1.0 - np.exp(-I))
-
-
-def I_of_E(E):
-    """Inverse of E_of_I:  I_ph = -ln(1 - E^2 / 2)  (the argument is clipped to [1e-12, 1])."""
-    return -np.log(np.clip(1.0 - np.asarray(E, float) ** 2 / 2.0, 1e-12, 1.0))
+E_of_I, I_of_E = shared.E_of_I, shared.I_of_E
 
 
 def mean_loss_term(mu_L, N, loss):
-    """u_mu^2, the mean-loss part of I_ph, from the fixed parameters loss = (s_L0, p_L, gamma0, q_L)."""
-    s_L0, p_L, gamma0, q_L = loss
-    r = N / N0
-    return ((s_L0 * r ** p_L * mu_L + gamma0 * r ** q_L * mu_L ** 2) / SQRT2) ** 2
+    """u_mu^2, the mean-loss part of I_ph, from the fixed parameters loss = (a_L, c_L, b_L)."""
+    return shared.u_loss(mu_L, N, *loss) ** 2
 
 
-def spread_term(sigma_eff, N, s0, p):
-    """u_sigma^2, the spread part of I_ph."""
-    return (s0 * (N / N0) ** p * sigma_eff / SQRT2) ** 2
+def spread_term(sigma_eff, N, a):
+    """u_sigma^2, the spread part of I_ph:  u_sigma = a (N - 1) / sqrt(N + 1) sigma_eff / sqrt(2)."""
+    return shared.u_spread(sigma_eff, N, a) ** 2
 
 
 def model_anchored(params, d, I_zero=None):
@@ -113,14 +103,15 @@ def model_full(params, d):
 # ======================================================================================
 
 def read_mean_loss_parameters():
-    """The four fixed mean-loss parameters (s_L0, p_L, gamma0, q_L) from the 3c fit result."""
+    """The three fixed mean-loss parameters (a_L, c_L, b_L) from the 3c fit result."""
     if not LOSS_FIT_JSON.exists():
         sys.exit(f"missing {LOSS_FIT_JSON}\nrun 2c_mean_loss_sweep.py and 3c_mean_loss_fit.py first")
     with open(LOSS_FIT_JSON) as f:
         loss_fit = json.load(f)
+    shared.check_law(loss_fit, str(LOSS_FIT_JSON))
     params = loss_fit["params"]
-    loss = (params["s_{L,0}"], params["p_{L}"], params["\\gamma_{0}"], params["q_{L}"])
-    print(f"mean-loss parameters used (fixed): s_L0={loss[0]:.5f}, p_L={loss[1]:.5f}, gamma0={loss[2]:.5f}, q_L={loss[3]:.5f}")
+    loss = (params["a_{L}"], params["c_{L}"], params["b_{L}"])
+    print(f"mean-loss parameters used (fixed): a_L={loss[0]:.5f}, c_L={loss[1]:.5f}, b_L={loss[2]:.5f}")
     return loss, params
 
 
@@ -153,14 +144,7 @@ def check_sweep_rules(d, path, range_key):
 
 def read_setup(path, d):
     """Number of chips and input types: from the npz file next to the CSV if it exists, else (30 chips, columns E_rms_<type>)."""
-    chips, n_types = "30", len([c for c in d.columns if c.startswith("E_rms_")])
-    npz_path = path.with_name(path.name.replace("_curves.csv", ".npz"))
-    if npz_path.exists():
-        npz = np.load(npz_path)
-        chip_arrays = [name for name in npz.files if name.startswith("E_chip_curve")]
-        if chip_arrays:
-            chips, n_types = int(npz[chip_arrays[0]].shape[2]), int(npz[chip_arrays[0]].shape[3])
-    return chips, n_types
+    return fit_engine.chips_and_types(path) or ("30", len([c for c in d.columns if c.startswith("E_rms_")]))
 
 
 def read_panel(range_key, panel):
@@ -196,35 +180,12 @@ def read_range(range_key):
 # ======================================================================================
 
 def fit_spread(d, y=None, I_zero=None, start=None):
-    """Fit (s_sigma0, p_sigma) to the anchored model; y, I_zero default to the data of the table d.
+    """Fit the single parameter a_sigma to the anchored model; y, I_zero default to the data of the table d.
 
-    Without `start` three starts (0.5, 1, 2 times [1, 0.5]) are tried and the best is kept."""
+    Without `start` three starts (0.5, 1, 2 times 0.115 = ln(10)/20, the first-order theory value) are tried and the best is kept."""
     y = d.E_rms.values if y is None else y
-    if start is not None:
-        starts = [np.array(start, float)]
-    else:
-        starts = [np.array([1.0, 0.5]) * factor for factor in (0.5, 1.0, 2.0)]
-
-    def residuals(params):
-        """Residuals (model minus data) for the parameter vector `params`."""
-        return model_anchored(params, d, I_zero) - y
-
-    best = None
-    for s in starts:
-        result = least_squares(residuals, s, bounds=([0, -2], [100, 3]), xtol=1e-14, ftol=1e-14, gtol=1e-14)
-        if best is None or result.cost < best.cost:
-            best = result
-    return best.x
-
-
-def fit_s0_with_fixed_p(d, p_fixed, start_s0):
-    """Fit s_sigma0 only, with the exponent held fixed (panel B has a single N, so it cannot determine p)."""
-    def residuals(params):
-        """Residuals (model minus data) for the parameter vector `params`."""
-        return model_anchored([params[0], p_fixed], d) - d.E_rms.values
-
-    result = least_squares(residuals, [start_s0], bounds=([0], [100]), xtol=1e-14, ftol=1e-14, gtol=1e-14)
-    return float(result.x[0])
+    starts = [np.array(start, float)] if start is not None else [np.array([0.115]) * factor for factor in (0.5, 1.0, 2.0)]
+    return fit_engine.best_least_squares(lambda params: model_anchored(params, d, I_zero) - y, starts, [0], [10])
 
 
 # ======================================================================================
@@ -234,7 +195,7 @@ def fit_s0_with_fixed_p(d, p_fixed, start_s0):
 def bootstrap_spread_fits(small, n_unitaries, best):
     """Refit after resampling the unitaries with replacement.  The anchors E(sigma_eff = 0) are recomputed from every resample.
 
-    Returns an array (N_BOOTSTRAP, 2) of (s_sigma0, p_sigma)."""
+    Returns an array (N_BOOTSTRAP, 1) of a_sigma."""
     rng = np.random.default_rng(BOOTSTRAP_SEED)
     m2 = small[[c for c in small.columns if c.startswith("E2_mean_unitary_")]].values.astype(float)     # per-unitary mean of E^2
     m2 = np.where(np.isnan(m2), 0.0, m2)
@@ -255,10 +216,9 @@ def bootstrap_spread_fits(small, n_unitaries, best):
 # ======================================================================================
 
 def leave_one_curve_out(fit_table):
-    """Refit without one curve at a time; returns an array (n_curves, 2)."""
+    """Refit without one curve at a time; returns an array (n_curves, 1)."""
     result = np.array([fit_spread(fit_table[fit_table.curve_id != curve]) for curve in fit_table.curve_id.unique()])
-    print(f"  leave-one-curve-out range: s_sigma,0 in [{result[:, 0].min():.4f}, {result[:, 0].max():.4f}], "
-          f"p_sigma in [{result[:, 1].min():.4f}, {result[:, 1].max():.4f}]")
+    print(f"  leave-one-curve-out range: a_sigma in [{result[:, 0].min():.5f}, {result[:, 0].max():.5f}]")
     return result
 
 
@@ -287,16 +247,13 @@ def curve_domains(small):
     return domain
 
 
-def per_panel_fits(fit_table, s0, p):
-    """Fit panel A alone, and panel B alone (with p fixed to the joint value); the joint fit is the reference."""
+def per_panel_fits(fit_table, a):
+    """Fit panel A alone (all N, mu_L = 0.5 dB) and panel B alone (N = 100, nine mu_L); the joint fit is the reference."""
     fit_A = fit_table[fit_table.panel == "A"].reset_index(drop=True)
     fit_B = fit_table[fit_table.panel == "B"].reset_index(drop=True)
-    params_A = fit_spread(fit_A)
-    s0_B = fit_s0_with_fixed_p(fit_B, p, s0)
-    result = {"A_only": {"s_sigma0": float(params_A[0]), "p_sigma": float(params_A[1])},
-              "B_only_p_fixed_to_joint": {"s_sigma0": s0_B, "p_sigma": float(p)}}
-    print(f"\nPER-PANEL FITS (comparison with the joint fit s_sigma0 = {s0:.5f}, p_sigma = {p:.5f}):  panel A only: s0 = {params_A[0]:.5f}, p = {params_A[1]:.5f};  "
-          f"panel B only (p fixed): s0 = {s0_B:.5f}")
+    a_A, a_B = float(fit_spread(fit_A)[0]), float(fit_spread(fit_B)[0])
+    result = {"A_only": {"a_sigma": a_A}, "B_only": {"a_sigma": a_B}}
+    print(f"\nPER-PANEL FITS (comparison with the joint fit a_sigma = {a:.5f}):  panel A only: a = {a_A:.5f};  panel B only: a = {a_B:.5f}")
     return result
 
 
@@ -351,12 +308,12 @@ def leave_one_mu_out(fit_table, best):
         prediction = model_anchored(refit, g)
         rmse_left_out = float(np.sqrt(np.mean((prediction - g.E_rms.values) ** 2)))
         rmse_in_sample = float(np.sqrt(np.mean((model_anchored(best, g) - g.E_rms.values) ** 2)))
-        results.append(dict(mu_L=float(g.mu_L.iloc[0]), sigma_eff_max_dB=float(g.sigma_eff.max()), s0=float(refit[0]), p=float(refit[1]),
+        results.append(dict(mu_L=float(g.mu_L.iloc[0]), sigma_eff_max_dB=float(g.sigma_eff.max()), a=float(refit[0]),
                             rmse_left_out=rmse_left_out, rmse_in_sample=rmse_in_sample,
                             max_abs_dev_left_out=float(np.max(np.abs(prediction - g.E_rms.values)))))
     print("\nLEAVE-ONE-mu_L-OUT (panel-B curve removed from the joint fit, then predicted; panel A stays in):")
     for q in results:
-        print(f"   mu_L = {q['mu_L']:5.2f} dB (to {q['sigma_eff_max_dB']:.4f} dB): refit s0 = {q['s0']:.4f}, p = {q['p']:.4f};  RMSE on left-out curve = "
+        print(f"   mu_L = {q['mu_L']:5.2f} dB (to {q['sigma_eff_max_dB']:.4f} dB): refit a = {q['a']:.5f};  RMSE on left-out curve = "
               f"{q['rmse_left_out']:.5f}  (in-sample {q['rmse_in_sample']:.5f}),  max|dE| = {q['max_abs_dev_left_out']:.4f}")
     return results
 
@@ -419,19 +376,18 @@ def spread_metrics(tables, best):
 
 def write_results_json(results):
     """fit_results_sigma_L.json; `results` holds everything that was computed."""
-    s0, p, sd, ci_low, ci_high = results["s0"], results["p"], results["sd"], results["ci_low"], results["ci_high"]
-    out = dict(params={"s_{\\sigma,0}": s0, "p_{\\sigma}": p},
-               params_bootstrap_sd={"s_{\\sigma,0}": float(sd[0]), "p_{\\sigma}": float(sd[1])},
-               params_ci95={"s_{\\sigma,0}": [float(ci_low[0]), float(ci_high[0])], "p_{\\sigma}": [float(ci_low[1]), float(ci_high[1])]},
+    a, sd, ci_low, ci_high = results["a"], results["sd"], results["ci_low"], results["ci_high"]
+    out = dict(params={"a_{\\sigma}": a},
+               params_bootstrap_sd={"a_{\\sigma}": float(sd[0])},
+               params_ci95={"a_{\\sigma}": [float(ci_low[0]), float(ci_high[0])]},
                fit_space="E (unweighted; I_ph computed from the fitted E afterwards)", sigma_eff_rule=SIGMA_EFF_RULE,
-               validated_domain=dict(sigma_eff_dB="0 <= sigma_eff <= min(0.95*mu_L/sqrt(3), 0.263)", mu_L_dB=[0.0, 1.0], N=[20, 500]),
+               validated_domain=dict(sigma_eff_dB="0 <= sigma_eff <= min(0.95*mu_L/sqrt(3), 0.263)", mu_L_dB=[0.0, 1.0], N=[2, 256]),
                fit_domain_per_curve=results["domain"], per_panel_fit=results["per_panel"], collapse_test=results["collapse"],
                leave_one_mu_L_out=results["leave_one_mu_out"], separability=results["separability"],
                fit_range=[0.0, results["x_small_max"]], evaluated_unrefitted_up_to_sigma_eff_dB=results["x_large_max"],      # sigma_eff in dB
-               fitted_column=FITTED_COLUMN, N0=N0, plateau_cut=E_CUT, n_bootstrap=N_BOOTSTRAP, n_unitaries=results["n_unitaries"],
+               fitted_column=FITTED_COLUMN, size_law=shared.SIZE_LAW, plateau_cut=E_CUT, n_bootstrap=N_BOOTSTRAP, n_unitaries=results["n_unitaries"],
                metrics=results["metrics"],
-               leave_one_curve_out=dict(s0_min=float(results["loco"][:, 0].min()), s0_max=float(results["loco"][:, 0].max()),
-                                        p_min=float(results["loco"][:, 1].min()), p_max=float(results["loco"][:, 1].max())),
+               leave_one_curve_out=dict(a_min=float(results["loco"][:, 0].min()), a_max=float(results["loco"][:, 0].max())),
                free_exponent_I_excess=dict(min=float(min(results["exponents"])), max=float(max(results["exponents"])),
                                            mean=float(np.mean(results["exponents"]))),
                loss_params_used=results["loss_params"], loss_json=str(LOSS_FIT_JSON.name), jensen_gap=results["jensen"])
@@ -455,15 +411,15 @@ def write_points_csv(tables, best):
 # 8. FIGURES
 # ======================================================================================
 EQUATION_TEXT = (r"$E(\mu_{L},\sigma_{\mathrm{eff}},N)=\sqrt{2}\,\sqrt{1-e^{-(u_{\mu}^{2}+u_{\sigma}^{2})}}$,   $u_{\sigma}=\dfrac{s_{\sigma}(N)\,\sigma_{\mathrm{eff}}}{\sqrt{2}}$,   "
-                 r"$s_{\sigma}(N)=s_{\sigma,0}\,(N/N_{0})^{p_{\sigma}}$,   $N_{0}=100$")
+                 r"$s_{\sigma}(N)=a_{\sigma}\,\dfrac{N-1}{\sqrt{N+1}}$")
 SYMBOLS_TEXT = (r"$u_{\mu}$ = mean-loss term of the loss fit ($\mu_{L}$ only);   $\sigma_{\mathrm{eff}}$ = swept variable = realised std of $L\sim\mathrm{TruncNorm}(\mu_{L},\sigma_{L}^{2};0,2\mu_{L})$ dB "
                 r"(nominal $\sigma_{L}$ derived in the sweep; no conversion and no fitted parameter here)")
-PARAMETERS_TEXT = r"$s_{\sigma,0}$ = spread sensitivity at $N_{0}=100$ (dB$^{-1}$)   |   $p_{\sigma}$ = network-size exponent of $s_{\sigma}$"
+PARAMETERS_TEXT = r"$a_{\sigma}$ = spread sensitivity, $s_{\sigma}(N)=a_{\sigma}(N-1)/\sqrt{N+1}$ (dB$^{-1}$);  first-order theory: $a_{\sigma}=\ln(10)/20=0.1151$ dB$^{-1}$"
 
 
 def draw_panel_axes(ax, d, panel, range_key, best, loss, x_small_max):
     """Data (markers) and full surrogate (lines) of every curve of one panel.  Returns the legend handles."""
-    s0, p = best
+    a_sigma = best[0]
     curve_ids = list(dict.fromkeys(d.curve_id))
     colours = plt.cm.viridis(np.linspace(0, 0.95, len(curve_ids)))
     handles = []
@@ -471,12 +427,12 @@ def draw_panel_axes(ax, d, panel, range_key, best, loss, x_small_max):
         g = d[d.curve_id == curve]
         N, mu = g.N.iloc[0], g.mu_L.iloc[0]
         marker = MARKERS[i % len(MARKERS)]
-        ax.plot(g.sigma_eff, g.E_rms, marker, ms=5, color=colours[i], ls="none", zorder=3)
+        ax.plot(g.sigma_eff, g.E_rms, marker, ms=4, color=colours[i], ls="none", alpha=0.55, zorder=2)
         x_line = np.linspace(0, g.sigma_eff.max(), 600)                         # each curve is drawn up to its own largest reachable sigma_eff
-        ax.plot(x_line, E_of_I(mean_loss_term(mu, N, loss) + spread_term(x_line, N, s0, p)), "-", color=colours[i], lw=1.6, zorder=2)
-        ax.plot([x_line[-1]], [E_of_I(mean_loss_term(mu, N, loss) + spread_term(x_line[-1], N, s0, p))], "o", ms=8.5, mfc="white", mec=colours[i], mew=1.5, zorder=4)   # end of the curve
+        ax.plot(x_line, E_of_I(mean_loss_term(mu, N, loss) + spread_term(x_line, N, a_sigma)), "-", color=colours[i], lw=1.6, zorder=3)
+        ax.plot([x_line[-1]], [E_of_I(mean_loss_term(mu, N, loss) + spread_term(x_line[-1], N, a_sigma))], "o", ms=8.5, mfc="white", mec=colours[i], mew=1.5, zorder=4)   # end of the curve
         if panel == "A":
-            label = r"$N=%d,\ s_{\sigma}=%.3f\ \mathrm{dB}^{-1}$" % (N, s0 * (N / N0) ** p)
+            label = r"$N=%d,\ s_{\sigma}=%.3f\ \mathrm{dB}^{-1}$" % (N, a_sigma * (N - 1) / np.sqrt(N + 1))
         else:
             label = r"$\mu_{L}=%g\ \mathrm{dB},\ \sigma_{\mathrm{eff}}\in[0,\,%.4g]\ \mathrm{dB}$" % (mu, g.sigma_eff.max())
         handles.append(plt.Line2D([], [], color=colours[i], marker=marker, ms=5, lw=1.6, label=label))
@@ -495,16 +451,16 @@ def draw_panel_axes(ax, d, panel, range_key, best, loss, x_small_max):
 
 def panel_text_lines(range_key, best, sd, quality, setup):
     """The (text, font size) lines under the figure title."""
-    s0, p = best
+    a_sigma = best[0]
     m_anchored, m_full, m_mean_loss, m_off_plateau = quality["anchored"], quality["full"], quality["mean_loss_only"], quality["full_off_plateau"]
     start = "Quality on this panel:  " if range_key == "small" else "Quality on this panel (parameters NOT refitted):  "
     full_text = start + r"full surrogate (lines): RMSE$=%.5f$, MAE$=%.5f$, $R^{2}=%.5f$, max$|\Delta E|=%.4f$" % (
         m_full["RMSE"], m_full["MAE"], m_full["R2"], m_full["MaxAbsDev"])
     if m_off_plateau["n"] >= 3:
         full_text += r";  off-plateau ($E\leq%g$, %d pts): RMSE$=%.5f$" % (E_CUT, m_off_plateau["n"], m_off_plateau["RMSE"])
-    return [("Model (overlap-compatible, scalable in $N/N_{0}$):  " + EQUATION_TEXT, 13), (SYMBOLS_TEXT, 10.5), (PARAMETERS_TEXT, 12),
+    return [("Model (overlap-compatible, closed-form size laws):  " + EQUATION_TEXT, 13), (SYMBOLS_TEXT, 10.5), (PARAMETERS_TEXT, 12),
             (r"Best-fit values (small range, panels A+B, equal weight per point; $\pm$ = bootstrap s.d. over unitaries):   "
-             r"$s_{\sigma,0}=%.5f\pm%.5f\ \mathrm{dB}^{-1}$,   $p_{\sigma}=%.5f\pm%.5f$" % (s0, sd[0], p, sd[1]), 12.5),
+             r"$a_{\sigma}=%.5f\pm%.5f\ \mathrm{dB}^{-1}$" % (a_sigma, sd[0]), 12.5),
             (full_text, 11.5),
             (r"spread term alone, anchored at the measured $E(\sigma_{\mathrm{eff}}{=}0)$: RMSE$=%.5f$, $R^{2}=%.5f$, max$|\Delta E|=%.4f$   |   "
              r"mean-loss term only (no spread term): RMSE$=%.5f$, $R^{2}=%.5f$" % (m_anchored["RMSE"], m_anchored["R2"], m_anchored["MaxAbsDev"], m_mean_loss["RMSE"], m_mean_loss["R2"]), 11),
@@ -578,23 +534,23 @@ def main():
     small = tables["small"]
     fit_table = small[small.sigma_eff > 0].reset_index(drop=True)
     best = fit_spread(fit_table)
-    s0, p = float(best[0]), float(best[1])
+    a = float(best[0])
     x_small_max = float(small.sigma_eff.max())
     print(f"FIT ON SMALL RANGE (sigma_eff in [0, {x_small_max:g}] dB, panels A+B, {len(fit_table)} points):  "
-          f"s_sigma,0 = {s0:.6f} dB^-1   p_sigma = {p:.6f}")
+          f"a_sigma = {a:.6f} dB^-1   (first-order theory ln(10)/20 = {np.log(10) / 20:.6f})")
 
     # --- uncertainty and stability ---
     n_unitaries = setups["small"]["A"]["M"]
     boots = bootstrap_spread_fits(small, n_unitaries, best)
     sd = boots.std(axis=0, ddof=1)
     ci_low, ci_high = np.percentile(boots, 2.5, axis=0), np.percentile(boots, 97.5, axis=0)
-    print(f"  bootstrap s.d.: s_sigma,0 +- {sd[0]:.5f}, p_sigma +- {sd[1]:.5f}")
+    print(f"  bootstrap s.d.: a_sigma +- {sd[0]:.5f}")
     loco = leave_one_curve_out(fit_table)
     exponents = free_exponents(fit_table)
 
     # --- diagnostics ---
     domain = curve_domains(small)
-    per_panel = per_panel_fits(fit_table, s0, p)
+    per_panel = per_panel_fits(fit_table, a)
     collapse = collapse_test(small)
     leave_one_mu = leave_one_mu_out(fit_table, best)
     separability = separability_check()
@@ -602,7 +558,7 @@ def main():
     # --- quality metrics and result files ---
     metrics_table = spread_metrics(tables, best)
     jensen = fit_engine.jensen_report(RESULT_FOLDER, "sigma_L", tables)
-    write_results_json(dict(s0=s0, p=p, sd=sd, ci_low=ci_low, ci_high=ci_high, domain=domain, per_panel=per_panel, collapse=collapse,
+    write_results_json(dict(a=a, sd=sd, ci_low=ci_low, ci_high=ci_high, domain=domain, per_panel=per_panel, collapse=collapse,
                             leave_one_mu_out=leave_one_mu, separability=separability, x_small_max=x_small_max,
                             x_large_max=float(tables["large"].sigma_eff.max()), n_unitaries=n_unitaries, metrics=metrics_table,
                             loco=loco, exponents=exponents, loss_params=loss_params_in_json, jensen=jensen))

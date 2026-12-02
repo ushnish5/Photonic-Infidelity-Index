@@ -12,7 +12,7 @@ for ITS OWN mu_L, so every requested sigma_eff is reachable by construction (no 
 small mu_L end early (intended).  x-axis of every figure = sigma_eff (dB), y-axis = output error E; "vs N" / "vs mu_L"
 only says what the separate curves are.  Four panels (each its own figure / CSV / npz):
   small (calibration; used for fits and validation):
-    Panel A : one curve per network size N (11 sizes) at fixed mu_L = 0.5 dB, each curve 0 -> 0.263 dB
+    Panel A : one curve per network size N (21 sizes) at fixed mu_L = 0.5 dB, each curve 0 -> 0.263 dB
     Panel B : one curve per mean loss mu_L at N = 100 (9 values), each curve 0 -> sigma_top(mu_L)
   large (exploratory / "big range"; qualitative only, evaluated without refit, never used in fits or validation):
     Panel A : one curve per N at mu_L = 1.0 dB, each curve 0 -> 0.95/sqrt(3) = 0.5485 dB   (0.263 dB cap LIFTED)
@@ -34,7 +34,7 @@ import importlib
 sweep_engine = importlib.import_module("2_common_sweep_engine")
 
 CHANNEL = "sigma_L"
-N_VALUES = [20, 28, 38, 53, 72, 100, 138, 190, 263, 362, 500]   # 11 sizes, equally spaced in log N; N0 = 100 is the middle one
+N_VALUES = [2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 51, 64, 81, 102, 128, 161, 203, 256]   # 21 sizes: 3 per octave from 2 to 256, powers of 2 exact
 N_MATRICES = 25                    # Haar-random unitaries per N (decomposed once, reused for every curve)
 CHIPS_PER_MATRIX = 30              # hardware realizations per unitary per sweep point
 INPUT_TYPES = ["dense_complex", "dense_real", "binary_pm1", "phase_only", "sparse_10pct", "single_port", "gaussian_beam"]
@@ -84,16 +84,8 @@ OUTPUT_DIR = "results_loss_spread"
 
 
 def main():
-    """Collect the settings above into one dictionary and run the sweep."""
-    cfg = dict(
-        CHANNEL=CHANNEL, N_VALUES=N_VALUES, N_MATRICES=N_MATRICES, CHIPS_PER_MATRIX=CHIPS_PER_MATRIX,
-        INPUT_TYPES=INPUT_TYPES, INPUTS_PER_TYPE=INPUTS_PER_TYPE, N_POINTS=N_POINTS, RANGES=RANGES,
-        SLOPE_FIT_INDICES=SLOPE_FIT_INDICES, END_AVG_POINTS=END_AVG_POINTS,
-        SEED=SEED, RUN_VALIDATION=RUN_VALIDATION, RESUME=RESUME, SAVE_PER_CHIP=SAVE_PER_CHIP, SHOW_PLOT=SHOW_PLOT,
-        FIG_SIZE=FIG_SIZE, MARKERS=MARKERS, MARKER_SIZE=MARKER_SIZE, LINE_WIDTH=LINE_WIDTH,
-        OUTPUT_DIR=OUTPUT_DIR, SEPARABILITY_CHECK=SEPARABILITY_CHECK, SEPARABILITY_MU=SEPARABILITY_MU, SEPARABILITY_N=SEPARABILITY_N,
-    )
-    sweep_engine.main_entry(cfg)
+    """Collect the UPPER-CASE settings above into one dictionary and run the sweep."""
+    sweep_engine.main_entry({k: v for k, v in globals().items() if k.isupper()})
 
 
 if __name__ == "__main__":

@@ -7,11 +7,11 @@ All E-based quantities are E_rms = sqrt(mean E^2 over unitaries, chips, inputs);
 Theory: <F> = <a>^2 + Var(a) + <b^2> = exp(-2 I_tau) + Gamma for unitary V (I_tau = -ln<a>); floor-aware formula
 F ~ 1/N^2 + (1 - 1/N^2) exp(-2 I_ph).  Identity (lossless chips, asserted): mean F = mean(a)^2 + Var_a + mean b^2.
 
-TEST 1  independence of the error mixture, at every N in MIXTURE_N_LIST (53, 100):
+TEST 1  independence of the error mixture, at every N in MIXTURE_N_LIST (51, 102):
     sets A phase | B splitting | C phase+splitting (equal share) | D four channels (25 % loss, pair scaled from LOSS_REF, sigma_eff <= sigma_top),
     20 targets log-spaced in [0.01, 0.9997] + high targets from 1 to 0.95 x (largest reachable I_ph), same unitaries for all sets.
     A target above 0.95 x a set's maximum is SKIPPED (recorded, never clipped).
-TEST 2  floor-aware formula vs N on the 11 calibration + 10 held-out sizes, levels s = 1 / 0.5 / 0.1 of (0.25 rad, 0.1, 1 dB, 0.263 dB),
+TEST 2  floor-aware formula vs N on the 21 calibration + 16 held-out sizes, levels s = 1 / 0.5 / 0.1 of (0.25 rad, 0.1, 1 dB, 0.263 dB),
     with loss (first) and lossless (second; tests the derivation itself).  Held-out sizes use their own master seed.
 Figures: F_vs_PII_N<n>.pdf (Test 1, one per N: F against the realised I_ph for the four error sets, and the ratio to exp(-2 I_ph)) and
 F_vs_N_floor.pdf (Test 2: F against N at the middle and worst level with loss, and the ratio of the simulation to the formulas).
@@ -28,7 +28,6 @@ The file is organised like a book:
     6 analysis and tables   7 figures   8 self-tests   9 driver
 """
 import csv
-import hashlib
 import importlib
 import json
 import sys
@@ -54,7 +53,7 @@ sweep_engine = importlib.import_module("2_common_sweep_engine")  # noqa: E402
 # 1. SETTINGS
 # ======================================================================================
 # --- Test 1 ---
-MIXTURE_N_LIST = (53, 100)       # network sizes of the mixture test (calibration sizes; 20 may be added)
+MIXTURE_N_LIST = (51, 102)       # network sizes of the mixture test (calibration sizes; 25 may be added)
 N_PII = 20                       # low targets, log-spaced in [PII_MIN, PII_MAX]
 PII_MIN, PII_MAX = 0.01, 0.9997
 N_PII_HIGH = 7                   # extra targets from I_ph = 1 to 0.95 x (largest reachable I_ph over the four sets)
@@ -63,9 +62,9 @@ CHIPS = 40
 LOSS_SHARE = 0.25                # set D: share of I_ph taken by the loss channels (capped at the loss of LOSS_REF)
 LOSS_REF = (1.0, 0.263)          # (mu_L dB, sigma_eff dB); the pair is scaled together; sigma_eff <= sigma_eff_top(mu_L) asserted
 # --- Test 2 ---
-CAL_N = (20, 28, 38, 53, 72, 100, 138, 190, 263, 362, 500)
-HELD_OUT_N = (24, 33, 45, 62, 85, 117, 162, 224, 309, 425)
-LAST_N = (425, 500)              # run last (most expensive)
+CAL_N = (2, 3, 4, 5, 6, 8, 10, 13, 16, 20, 25, 32, 40, 51, 64, 81, 102, 128, 161, 203, 256)
+HELD_OUT_N = (7, 9, 11, 14, 18, 22, 28, 36, 45, 57, 72, 91, 114, 144, 181, 228)      # = untested sizes of 4_total_error_validation.py
+LAST_N = (228, 256)              # run last (most expensive)
 TEST2_UNITARIES = 10
 TEST2_CHIPS = 40                  # >= 400 chips per point
 TEST2_MAX_VECTOR = (0.25, 0.1, 1.0, 0.263)      # (sigma_theta rad, sigma_S, mu_L dB, sigma_eff dB)
@@ -76,7 +75,7 @@ INPUTS_PER_TYPE = 10
 SEED = 20261013                  # Test 1 (distinct from calibration 12345, validation 20261011)
 SEED_CAL = 20261014              # Test 2, calibration sizes
 SEED_HELD = 20261017             # Test 2, held-out sizes (own master seed)
-N0, SQRT2 = shared.N0, shared.SQRT2
+SQRT2 = shared.SQRT2
 CHANNELS = ("sigma_rad", "sigma_S", "mu_L", "sigma_L")    # the four single-channel fits
 
 # --- what to run (command line) ---
@@ -102,24 +101,18 @@ SET_COL = {"A": "#1f77b4", "B": "#ff7f0e", "C": "#2ca02c", "D": "#e377c2"}
 # 2. THE FITTED SURROGATE (read from the fit results of the single channels)
 # ======================================================================================
 
-def find_dir(name):
-    """A result folder of a previous step (they all live next to this script)."""
-    if not (HERE / name).is_dir():
-        raise SystemExit(f"folder '{name}' not found in {HERE}: run the previous steps (2a-2d, 3a-3d) first")
-    return HERE / name
-
-
 def read_fit_results():
     """Fitted parameters and fitted small range of every channel, from fit_results_<channel>.json.
 
     Returns ({channel: {parameter name: value}},  {channel: upper end of the fitted small range})."""
     parameters, fit_range = {}, {}
     for channel in CHANNELS:
-        path = find_dir(sweep_engine.RESULT_FOLDER[channel] + ("_quick" if QUICK else "")) / f"fit_results_{channel}.json"
+        path = shared.find_dir(sweep_engine.RESULT_FOLDER[channel] + ("_quick" if QUICK else "")) / f"fit_results_{channel}.json"
         if not path.exists():
             raise SystemExit(f"missing file: {path}\n(run the fit scripts first)")
         with open(path) as f:
             fit = json.load(f)
+        shared.check_law(fit, str(path))
         parameters[channel] = fit["params"]
         fit_range[channel] = float(fit["fit_range"][1])      # upper end of the fitted small range
     print("fitted small ranges (upper ends):", fit_range)
@@ -127,7 +120,7 @@ def read_fit_results():
 
 
 FIT_PARAMS, FIT_RANGE = read_fit_results()
-(S_PHI0, P_PHI), (S_SPLIT0, P_SPLIT), (S_LOSS0, P_LOSS, GAMMA0, Q_LOSS), (S_SPREAD0, P_SPREAD) = [list(FIT_PARAMS[k].values()) for k in CHANNELS]
+(A_PHI,), (A_SPLIT,), LOSS_PARAMS, (A_SPREAD,) = [list(FIT_PARAMS[k].values()) for k in CHANNELS]      # a_phi, a_S, (a_L, c_L, b_L), a_sigma
 
 
 # ======================================================================================
@@ -138,24 +131,19 @@ FIT_PARAMS, FIT_RANGE = read_fit_results()
 
 def phase_and_split_slopes(n):
     """s_phi(N) and s_S(N): sensitivity slopes of the phase and splitting channels at network size n."""
-    f = n / N0
-    return S_PHI0 * f ** P_PHI, S_SPLIT0 * f ** P_SPLIT
+    return A_PHI * np.sqrt(n - 1.0), A_SPLIT * np.sqrt(n - 1.0)
 
 
 def loss_and_spread_terms(mu, sigma_eff, n):
     """(u_L^2, u_sigma^2): mean-loss part and spread part of I_ph.  sigma_eff = EFFECTIVE loss spread (dB), used as is (no conversion)."""
-    f = n / N0
-    u_loss = (S_LOSS0 * f ** P_LOSS * mu + GAMMA0 * f ** Q_LOSS * mu ** 2) / SQRT2
-    u_spread = S_SPREAD0 * f ** P_SPREAD * sigma_eff / SQRT2
-    return u_loss ** 2, u_spread ** 2
+    return shared.u_loss(mu, n, *LOSS_PARAMS) ** 2, shared.u_spread(sigma_eff, n, A_SPREAD) ** 2
 
 
 def surrogate_I_ph(par, n):
     """Surrogate I_ph (sum of the four channel contributions, E_rms fits) for (sigma_rad, sigma_S, mu_L, sigma_eff) at network size n."""
     sr, sS, mu, sg = par
-    s_phi, s_spl = phase_and_split_slopes(n)
     uL2, uS2 = loss_and_spread_terms(mu, sg, n)
-    return (s_phi * sr / SQRT2) ** 2 + (s_spl * sS / SQRT2) ** 2 + uL2 + uS2
+    return shared.u_sqrt(sr, n, A_PHI) ** 2 + shared.u_sqrt(sS, n, A_SPLIT) ** 2 + uL2 + uS2
 
 
 def loss_I_ph(lam, n):
@@ -303,7 +291,7 @@ def unitary_bundle(n, mi, master, stream):
 
 def settings_hash(settings):
     """Fingerprint of the settings of a simulation: a cache file is only reused if it carries the same fingerprint."""
-    return hashlib.sha1(json.dumps(settings, sort_keys=True).encode()).hexdigest()[:16]
+    return shared.fingerprint(settings)
 
 
 def simulate_test1(mx):
@@ -370,10 +358,7 @@ def simulate_test2(group, n):
 # 5. STATISTICS OF ONE POINT
 # ======================================================================================
 
-def I_of_m2(m2):
-    """I_ph = -ln(1 - m2/2) from the mean squared error m2 (NaN where m2 >= 2)."""
-    m2 = np.asarray(m2, dtype=float)
-    return np.where(m2 < 2.0, -np.log(np.clip(1.0 - m2 / 2.0, 1e-300, None)), np.nan)
+I_of_m2 = shared.I_of_E2
 
 
 def floor_formula(I, n):

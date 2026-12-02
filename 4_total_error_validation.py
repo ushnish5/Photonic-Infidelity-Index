@@ -54,7 +54,6 @@ The file is organised like a book:
     1 settings   2 reading the previous results   3 the two predictions   4 simulation of the combined circuit
     5 test points   6 one table row per test point   7 agreement metrics   8 figure   9 report and driver
 """
-import hashlib
 import importlib
 import itertools
 import json
@@ -74,6 +73,7 @@ sys.path.insert(0, str(HERE))                       # so the numbered modules ca
 shared = importlib.import_module("0_shared_settings")  # noqa: E402
 mesh = importlib.import_module("1_mzi_mesh")  # noqa: E402
 sweep_engine = importlib.import_module("2_common_sweep_engine")  # noqa: E402
+fit_engine = importlib.import_module("3_common_fit_engine")  # noqa: E402
 
 
 # ======================================================================================
@@ -92,7 +92,7 @@ SPREAD_STRATA_F = ((0.0, 1.0 / 3.0), (1.0 / 3.0, 2.0 / 3.0), (2.0 / 3.0, 1.0))  
 STRATA_IDX = ((1, 8), (20, 29), (40, 48))   # random test: sweep-interval indices of the low / middle / high strata
 POS_IN_INTERVAL = (0.2, 0.8)            # random test: relative position inside the chosen sweep interval (never on a grid point)
 TYPICAL_BOX = dict(sigma_rad=0.185, sigma_S=0.03, mu_L=0.5, sigma_eff=0.132)   # literature-typical upper bounds (sigma_eff: realised spread)
-N0, SQRT2, E_CUT = shared.N0, shared.SQRT2, shared.E_CUT      # E_CUT: points with SIMULATED E_rms >= E_CUT are plotted (marked) but excluded from all agreement metrics
+SQRT2, E_CUT = shared.SQRT2, shared.E_CUT      # E_CUT: points with SIMULATED E_rms >= E_CUT are plotted (marked) but excluded from all agreement metrics
 CHANNELS = ("sigma_rad", "sigma_S", "mu_L", "sigma_L")        # the four single-channel result folders / fits
 LEVEL_NAMES = ["sigma_rad", "sigma_S", "mu_L", "sigma_eff_frac"]   # the four axes of the low / middle / high grid
 
@@ -108,29 +108,17 @@ OUT.mkdir(exist_ok=True)
 # 2. READING THE PREVIOUS RESULTS (single-channel data and fits)
 # ======================================================================================
 
-def find_dir(name):
-    """A result folder of a previous step (they all live next to this script)."""
-    if not (HERE / name).is_dir():
-        raise SystemExit(f"folder '{name}' not found in {HERE}: run the previous steps (2a-2d, 3a-3d) first")
-    return HERE / name
-
-
-def need(path):
-    """The path, or stop with a clear message if the file does not exist."""
-    if not path.exists():
-        raise SystemExit(f"missing file: {path}\n(run the sweep / fit scripts first)")
-    return path
-
-
 def read_fit_parameters(folders):
     """The fitted parameters of the four channels, from fit_results_<channel>.json.
 
     Returns {channel: {parameter name: value}} in file order:  sigma_rad (s0, p),  sigma_S (s0, p),
-    mu_L (s_L0, p_L, gamma0, q_L),  sigma_L (s_sigma0, p_sigma)."""
+    mu_L (a_L, c_L, b_L),  sigma_L (s_sigma0, p_sigma)."""
     parameters = {}
     for channel in CHANNELS:
-        with open(need(folders[channel] / f"fit_results_{channel}.json")) as f:
-            parameters[channel] = json.load(f)["params"]
+        with open(shared.need(folders[channel] / f"fit_results_{channel}.json")) as f:
+            fit = json.load(f)
+        shared.check_law(fit, f"fit_results_{channel}.json")
+        parameters[channel] = fit["params"]
     return parameters
 
 
@@ -164,13 +152,13 @@ def read_setup():
     measured       {sigma_rad / sigma_S / mu_L: {N: E_rms at the three levels}}   (from the sweep CSVs)
     sweep_mu_L     mu_L values of the spread sweep
     grid_combos, grid_levels, grid_fractions   the 81 error combinations of the grid test"""
-    folders = {k: find_dir(sweep_engine.RESULT_FOLDER[k] + ("_quick" if QUICK else "")) for k in CHANNELS}
+    folders = {k: shared.find_dir(sweep_engine.RESULT_FOLDER[k] + ("_quick" if QUICK else "")) for k in CHANNELS}
     print("result folders used:")
     for k, v in folders.items():
         print(f"  {k:10s}: {v}")
-    mean_loss_file = need(folders["mu_L"] / "sensitivity_mu_L_small_sigmaL0dB_curves.csv")      # deterministic-loss (sigma_eff = 0) curves are mandatory
-    sr_file = need(folders["sigma_rad"] / "sensitivity_sigma_rad_small_curves.csv")
-    sS_file = need(folders["sigma_S"] / "sensitivity_sigma_S_small_curves.csv")
+    mean_loss_file = shared.need(folders["mu_L"] / "sensitivity_mu_L_small_sigmaL0dB_curves.csv")      # deterministic-loss (sigma_eff = 0) curves are mandatory
+    sr_file = shared.need(folders["sigma_rad"] / "sensitivity_sigma_rad_small_curves.csv")
+    sS_file = shared.need(folders["sigma_S"] / "sensitivity_sigma_S_small_curves.csv")
     print(f"spread fractions f = {SPREAD_FROM_FIT}: in the 'measured sum' the spread overlap exp(-u_sigma^2) is taken from the fit "
           f"(mean-loss part stays measured, sigma_eff = 0)")
     parameters = read_fit_parameters(folders)
@@ -180,6 +168,7 @@ def read_setup():
     d_mL, g_mL = read_sweep_table(mean_loss_file, "mu_L")
     tested_N = sorted(int(n) for n in set.intersection(*[set(d.N.unique()) for d in (d_sr, d_sS, d_mL)]))      # tested N = N present in every CSV
     mid_N = [int(round(np.sqrt(a * b))) for a, b in zip(tested_N[:-1], tested_N[1:])]
+    mid_N = sorted({m for m in mid_N if m not in tested_N})      # consecutive small integers have no untested size in between
     print(f"tested N : {tested_N}\nhalf-way (log scale) untested N : {mid_N}")
 
     levels = dict(sigma_rad=g_sr[list(GRID_LEVEL_IDX)], sigma_S=g_sS[list(GRID_LEVEL_IDX)], mu_L=g_mL[list(GRID_LEVEL_IDX)],
@@ -200,16 +189,15 @@ def read_setup():
 
 def channel_amplitudes(fit, sr, sS, mL, sE, n, with_sigma=True):
     """u_phi, u_S, u_L, u_sigma of the four channels at network size n.  sE = EFFECTIVE loss spread sigma_eff (dB), used as is (no conversion)."""
-    (sp0, pp), (sS0, pS), (sL0, pL, g0, qL), (sG0, pG) = fit["sigma_rad"], fit["sigma_S"], fit["mu_L"], fit["sigma_L"]
-    f = n / N0
-    us = sG0 * f ** pG * sE / SQRT2 if with_sigma else 0.0
-    return sp0 * f ** pp * sr / SQRT2, sS0 * f ** pS * sS / SQRT2, (sL0 * f ** pL * mL + g0 * f ** qL * mL ** 2) / SQRT2, us
+    (a_phi,), (a_S,), loss, (a_sigma,) = fit["sigma_rad"], fit["sigma_S"], fit["mu_L"], fit["sigma_L"]      # dicts of parameters, in file order
+    return (shared.u_sqrt(sr, n, a_phi), shared.u_sqrt(sS, n, a_S), shared.u_loss(mL, n, *loss),
+            shared.u_spread(sE, n, a_sigma) if with_sigma else 0.0)
 
 
 def fitted_sum(fit, sr, sS, mL, sE, n, with_sigma=True):
     """Prediction of the four fitted functions: (E_rms, I_ph).  with_sigma=False leaves out the spread term."""
     I = sum(u ** 2 for u in channel_amplitudes(fit, sr, sS, mL, sE, n, with_sigma))
-    return SQRT2 * np.sqrt(1 - np.exp(-I)), I
+    return shared.E_of_I(I), I
 
 
 def measured_sum(e_phi, e_S, e_L, us=0.0):
@@ -227,9 +215,7 @@ SIM_CFG = dict(CHIPS_PER_MATRIX=CHIPS, INPUTS_PER_TYPE=INPUTS_PER_TYPE, INPUT_TY
 
 def cache_hash(kind, n, combos):
     """Fingerprint of all settings of a simulation: a cache file is only reused if it carries the same fingerprint."""
-    settings = [kind, int(n), N_MATRICES, CHIPS, INPUTS_PER_TYPE, SEED, INPUT_TYPES,
-                np.round(combos, 12).tolist()]
-    return hashlib.sha1(json.dumps(settings).encode()).hexdigest()[:16]
+    return shared.fingerprint([kind, int(n), N_MATRICES, CHIPS, INPUTS_PER_TYPE, SEED, INPUT_TYPES, np.round(combos, 12).tolist()])
 
 
 def simulate(kind, n, combos):
@@ -373,18 +359,6 @@ def build_rows(kind, setup):
 # 7. AGREEMENT METRICS
 # ======================================================================================
 
-def agreement_metrics(y, p):
-    """How well do the predictions p describe the simulated values y?  RMSE, NRMSE (range-normalised), MAE, R2, Pearson r,
-    MARE (mean relative error, y > 1e-3), MaxAbsDev, MeanBias."""
-    r = y - p
-    big = y > 1e-3
-    return dict(n=int(y.size), RMSE=float(np.sqrt(np.mean(r ** 2))),
-                NRMSE=float(np.sqrt(np.mean(r ** 2)) / max(y.max() - y.min(), 1e-12)), MAE=float(np.mean(np.abs(r))),
-                R2=float(1 - np.sum(r ** 2) / max(np.sum((y - y.mean()) ** 2), 1e-300)),
-                Pearson=float(np.corrcoef(y, p)[0, 1]) if y.size > 2 else float("nan"),
-                MARE=float(np.mean(np.abs(r[big]) / y[big])), MaxAbsDev=float(np.max(np.abs(r))), MeanBias=float(np.mean(r)))
-
-
 def verdict(m):
     """Words for the metrics m, with the guideline thresholds printed in the figure."""
     if m["NRMSE"] < .03 and m["R2"] > .98 and m["MARE"] < .05:
@@ -402,11 +376,11 @@ def point_subsets(D):
 
 
 def metrics_per_subset(y, p, subsets, keep):
-    """agreement_metrics for every subset, restricted to the points in `keep`; subsets with at most 3 points only report n."""
+    """fit_engine.metrics (with Pearson r) for every subset, restricted to the points in `keep`; subsets with at most 3 points only report n."""
     result = {}
     for name, mask in subsets.items():
         chosen = mask & keep
-        result[name] = agreement_metrics(y[chosen], p[chosen]) if chosen.sum() > 3 else dict(n=int(chosen.sum()))
+        result[name] = fit_engine.metrics(y[chosen], p[chosen], pearson=True) if chosen.sum() > 3 else dict(n=int(chosen.sum()))
     return result
 
 

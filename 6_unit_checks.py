@@ -38,8 +38,7 @@ def report(name, passed, detail=""):
 
 def check_sigma_eff_top():
     """1. sigma_eff_top(mu_L) against a 4-decimal reference table; sigma_eff_top(0) = 0; arrays work like scalars."""
-    table = {0.020: 0.0110, 0.05: 0.0274, 0.10: 0.0548, 0.15: 0.0823, 0.20: 0.1097, 0.25: 0.1371, 0.35: 0.1920, 0.40: 0.2194,
-             0.50: 0.263, 0.51: 0.263, 0.75: 0.263, 1.00: 0.263}
+    table = mesh.SIGMA_EFF_TOP_TABLE
     worst = max(abs(mesh.sigma_eff_top(mu) - top) for mu, top in table.items())
     report("sigma_eff_top reference table (4-decimal table)", worst < 5.0e-5, f"max dev {worst:.1e}")
     scalar_and_array_agree = np.allclose(mesh.sigma_eff_top(np.array([0.1, 1.0])), [mesh.sigma_eff_top(0.1), mesh.sigma_eff_top(1.0)])
