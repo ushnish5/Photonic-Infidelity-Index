@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+message: "If you use this code, please cite it using the metadata below."
+type: software
+title: "Photonic Infidelity Index: simulation and validation code"
+abstract: >-
+  Simulation, fitting and validation code for the Photonic Infidelity Index,
+  a channel-resolved measure of error in imperfect Clements MZI meshes
+  (phase-shifter error, splitting-ratio error, mean loss and loss spread).
+authors:
+  - family-names: Nandi
+    given-names: Ushnish
+    affiliation: "Department of Physics, Indian Institute of Technology Delhi, New Delhi, India"
+  - family-names: Lugani
+    given-names: Jasleen
+    affiliation: "SeNSE, Indian Institute of Technology Delhi, New Delhi, India"
+version: "1.0.0"
+date-released: "2026-12-10"            # change to the day you make the GitHub release
+license: MIT
+repository-code: "https://github.com/ushnish5/Photonic-Infidelity-Index"
+# doi: "10.5281/zenodo.XXXXXXX"        # add after Zenodo has created the DOI, then make a new release
+keywords:
+  - Mach-Zehnder interferometer mesh
+  - Clements architecture
+  - fabrication error
+  - matrix fidelity
+  - programmable photonics
+  - Monte Carlo simulation
+# After the paper is published, add the article so both can be cited:
+# preferred-citation:
+#   type: article
+#   title: "Photonic Infidelity Index: A Channel-Resolved Measure of Error in Imperfect Clements Meshes"
+#   authors:
+#     - family-names: Nandi
+#       given-names: Ushnish
+#     - family-names: Lugani
+#       given-names: Jasleen
+#   journal: "..."
+#   year: 2027
+#   doi: "..."
