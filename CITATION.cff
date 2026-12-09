@@ -17,7 +17,11 @@ version: "1.0.0"
 date-released: "2026-12-10"            
 license: MIT
 repository-code: "https://github.com/ushnish5/Photonic-Infidelity-Index"
-# doi: ""        
+doi: "10.5281/zenodo.25024348"
+identifiers:
+  - description: "Concept DOI identifying all versions of this software."
+    type: doi
+    value: "10.5281/zenodo.25024347"        
 keywords:
   - Mach-Zehnder interferometer mesh
   - Clements architecture
