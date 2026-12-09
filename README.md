@@ -165,6 +165,12 @@ Done once for chip sizes we fitted on, and once for in-between (held-out) sizes 
 
 Makes the agreement figure (simulated vs predicted, with residuals).
 
+### `4a_low_error_validation.py`
+
+The "does it also hold at small errors" test. File 4 picks the component errors first, so very few of its points have a small total error. Here it runs backwards: choose a target error between 0.025 and 0.1, split it over the four channels, invert the formula to get the component errors, simulate them, and compare with the formula (no refitting).
+
+Also checks the interaction between the channels (one channel at a time) and the largest mesh size that stays below a target error. Uses a seed that was never used before. Can be run with `--selftest` or `--dry-run` (no simulation).
+
 ### `5_fidelity_validation.py`
 
 The matrix-fidelity study. Test 1: does fidelity follow the index no matter which mix of errors you use? Test 2: does the formula with the $1/N^2$ floor hold for different chip sizes?
